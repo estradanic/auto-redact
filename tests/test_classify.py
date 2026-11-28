@@ -238,10 +238,10 @@ def test_classify_rejects_empty_prompt(meta) -> None:
 
 
 def test_classify_http_error(meta, ollama) -> None:
-    stub = ollama(["model 'nope' not found"], status=404)
+    stub = ollama(["bad request"], status=400)
 
-    with pytest.raises(ClassifyError, match="HTTP 404.*not found"):
-        classify_snapshots(meta, "x", model="nope", ollama_url=stub.url)
+    with pytest.raises(ClassifyError, match="HTTP 400"):
+        classify_snapshots(meta, "x", model="m", ollama_url=stub.url)
 
 
 def test_classify_unreachable_server(meta) -> None:

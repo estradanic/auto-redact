@@ -251,24 +251,70 @@ def warmup_ollama(
     request = urllib.request.Request(
         base + "/api/generate", data=payload, headers={"Content-Type": "application/json"}
     )
-    try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            body = json.loads(response.read().decode("utf-8"))
-    except urllib.error.HTTPError as error:
-        detail = ""
+
+    def _is_missing(detail: str) -> bool:
+        return "not found" in detail.lower()
+
+    pulled = False
+    while True:
         try:
-            detail = error.read().decode("utf-8", "replace")
-        except Exception:
-            pass
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                body = json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as error:
+            detail = ""
+            try:
+                detail = error.read().decode("utf-8", "replace")
+            except Exception:
+                pass
+            if not pulled and error.code == 404 and _is_missing(detail):
+                logger.info("ollama model %r is not pulled yet; pulling it now", model)
+                _pull_ollama_model(model)
+                pulled = True
+                continue
+            raise ClassifyError(
+                f"ollama warmup failed: HTTP {error.code}: {detail or error.reason}"
+            ) from error
+        except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError, ValueError) as error:
+            raise ClassifyError(
+                f"could not reach ollama at {ollama_url} (is it running?): {error}"
+            ) from error
+        if isinstance(body, dict) and body.get("error"):
+            detail = str(body["error"])
+            if not pulled and _is_missing(detail):
+                logger.info("ollama model %r is not pulled yet; pulling it now", model)
+                _pull_ollama_model(model)
+                pulled = True
+                continue
+            raise ClassifyError(f"ollama warmup failed: {detail}")
+        break
+
+
+def _pull_ollama_model(model: str) -> None:
+    """Run ``ollama pull`` so a model named in a config file is fetched on demand."""
+    import shutil
+    import subprocess
+
+    binary = shutil.which("ollama")
+    if binary is None:
         raise ClassifyError(
-            f"ollama warmup failed: HTTP {error.code}: {detail or error.reason}"
-        ) from error
-    except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError, ValueError) as error:
+            "ollama model is not pulled and the 'ollama' command was not found on PATH"
+        )
+    logger.info("pulling ollama model %r (this may take a while)", model)
+    try:
+        subprocess.run(
+            [binary, "pull", model],
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=3600,
+        )
+    except subprocess.CalledProcessError as error:
         raise ClassifyError(
-            f"could not reach ollama at {ollama_url} (is it running?): {error}"
+            f"failed to pull ollama model {model!r}: {error.stderr.strip() or error}"
         ) from error
-    if isinstance(body, dict) and body.get("error"):
-        raise ClassifyError(f"ollama warmup failed: {body['error']}")
+    except (OSError, subprocess.SubprocessError) as error:
+        raise ClassifyError(f"failed to pull ollama model {model!r}: {error}") from error
 
 
 def make_classifier(config: ClassifyConfig) -> Classifier:

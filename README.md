@@ -271,6 +271,12 @@ ollama and the SigLIP/YOLO models it can fail with `CUDA_ERROR_OUT_OF_MEMORY`. T
 frees cached GPU memory first, and any NVENC failure falls back to `libx264` with a warning;
 with `--streaming` the other models are still loaded, so the fallback is more likely there.
 
+The VLM runs through ollama, so its device is ollama's choice. `--model` can name any model
+ollama knows; if it isn't pulled yet, `auto-redact` pulls it on the first run (via `ollama pull`),
+and a short "hello world" request is sent first to load the model and verify Ollama is reachable.
+A model that can't be loaded, or a reply that isn't `yes`/`no`, fails the run instead of being
+silently redacted (see `--on-undecided`).
+
 ## Defaults
 
 | Component | Default | Override |
