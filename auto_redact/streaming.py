@@ -354,6 +354,8 @@ class _Decider:
         except BaseException as error:
             logger.warning("track %s: decision failed (%s: %s)", track.uid, type(error).__name__, error)
             logger.debug("decision traceback", exc_info=True)
+            if self.frontier.fatal is None:
+                self.frontier.fatal = error
             decision = Decision(None, None, f"error: {error}")
         try:
             self._finish(track, decision)
