@@ -206,6 +206,6 @@ def test_main_reports_a_bad_set_value_as_a_usage_error(capsys):
 
 
 def test_undecided_defaults_to_redact_and_is_a_cli_option():
-    assert ClassifyConfig().on_undecided == "redact"
+    assert ClassifyConfig().on_undecided == "error"
     args = parse("classify", "--meta", "m", "--prompt", "p", "--on-undecided", "error")
     assert from_namespace(args).classify.on_undecided == "error"

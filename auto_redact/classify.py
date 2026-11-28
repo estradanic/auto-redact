@@ -232,6 +232,45 @@ def _is_siglip(classifier: object) -> bool:
     return isinstance(classifier, SiglipClassifier)
 
 
+def warmup_ollama(
+    model: str,
+    ollama_url: str = ClassifyConfig.ollama_url,
+    timeout: float = ClassifyConfig.timeout,
+    keep_alive: str = ClassifyConfig.keep_alive,
+) -> None:
+    """Send a tiny request so Ollama loads the model and proves it is reachable.
+
+    Called before any real classification, so a cold or missing model fails the
+    run up front instead of producing a stream of undecided verdicts. Raises
+    :class:`ClassifyError` on any failure.
+    """
+    base = ollama_url.rstrip("/")
+    payload = json.dumps(
+        {"model": model, "prompt": "hello world", "stream": False, "keep_alive": keep_alive}
+    ).encode("utf-8")
+    request = urllib.request.Request(
+        base + "/api/generate", data=payload, headers={"Content-Type": "application/json"}
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            body = json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as error:
+        detail = ""
+        try:
+            detail = error.read().decode("utf-8", "replace")
+        except Exception:
+            pass
+        raise ClassifyError(
+            f"ollama warmup failed: HTTP {error.code}: {detail or error.reason}"
+        ) from error
+    except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError, ValueError) as error:
+        raise ClassifyError(
+            f"could not reach ollama at {ollama_url} (is it running?): {error}"
+        ) from error
+    if isinstance(body, dict) and body.get("error"):
+        raise ClassifyError(f"ollama warmup failed: {body['error']}")
+
+
 def make_classifier(config: ClassifyConfig) -> Classifier:
     """The classifier backend selected by ``config.classifier``."""
     if config.classifier == "siglip":
@@ -450,6 +489,8 @@ def classify_snapshots(
         )
     if classifier is None:
         classifier = make_classifier(cfg)
+    if isinstance(classifier, VlmClassifier):
+        warmup_ollama(cfg.resolved_model, cfg.ollama_url, cfg.timeout, cfg.keep_alive)
 
     if not isinstance(workers, int) or isinstance(workers, bool) or workers < 1:
         raise ValueError(f"workers must be an integer >= 1, got {workers!r}")

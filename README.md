@@ -281,7 +281,7 @@ with `--streaming` the other models are still loaded, so the fallback is more li
 | VLM classifier | `gemma3:4b` via ollama (device is ollama's choice, see [Running the VLM on an eGPU](#running-the-vlm-on-an-egpu)) | `--model`, `--ollama-url` |
 | Classifier | `vlm`; SigLIP threshold 0.5 | `--classifier`, `--threshold` |
 | Pre-filter | `none` | `--prefilter {negatives,positives}` |
-| Undecided people (VLM reply with no yes/no, classifier error) | **redacted** | `--on-undecided {redact,keep,error}` |
+| Undecided people (VLM reply with no yes/no, classifier error, or Ollama unreachable/timeout) | **fail the run** | `--on-undecided {error,redact,keep}` |
 | Encoder | `libx264` on CPU, selective re-encode | `--encoder h264_nvenc`, `--no-selective` |
 | Instrumentation | on | `--no-stats`, `AUTO_REDACT_STATS=0` |
 

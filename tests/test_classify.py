@@ -123,7 +123,7 @@ def test_build_question_embeds_prompt() -> None:
 
 
 def test_classify_sets_redact_flags_and_sends_image(meta, ollama) -> None:
-    stub = ollama(["Yes", "No"])
+    stub = ollama(["ok", "Yes", "No"])
 
     result = classify_snapshots(
         meta, "person in a red shirt", model="mymodel", ollama_url=stub.url,
@@ -132,7 +132,7 @@ def test_classify_sets_redact_flags_and_sends_image(meta, ollama) -> None:
 
     assert result is meta
     assert [t.redact for t in meta.tracklets] == [True, False]
-    first = stub.requests[0]
+    first = stub.requests[1]  # requests[0] is the warmup
     assert first["path"] == "/api/generate"
     assert first["body"]["model"] == "mymodel"
     assert first["body"]["stream"] is False
@@ -142,7 +142,7 @@ def test_classify_sets_redact_flags_and_sends_image(meta, ollama) -> None:
 
 
 def test_classify_logs_decision_and_raw_reply(meta, ollama, caplog) -> None:
-    stub = ollama(["Yes, definitely", "no"])
+    stub = ollama(["ok", "Yes, definitely", "no"])
 
     with caplog.at_level(logging.INFO, logger="auto_redact.classify"):
         classify_snapshots(meta, "x", ollama_url=stub.url, workers=1)
@@ -152,27 +152,28 @@ def test_classify_logs_decision_and_raw_reply(meta, ollama, caplog) -> None:
     assert "track 2: redact=False" in caplog.text
 
 
-def test_classify_unparseable_reply_is_redacted_by_default(meta, ollama, caplog) -> None:
+def test_classify_unparseable_reply_fails_the_run_by_default(meta, ollama, caplog) -> None:
+    from auto_redact.classify import ClassifyError
+
     stub = ollama(["hmm"])
 
     with caplog.at_level(logging.INFO, logger="auto_redact.classify"):
-        classify_snapshots(meta, "x", ollama_url=stub.url)
+        with pytest.raises(ClassifyError, match=r"2 tracklet\(s\) could not be classified: \[1, 2\]"):
+            classify_snapshots(meta, "x", ollama_url=stub.url)
 
-    assert [t.redact for t in meta.tracklets] == [True, True]
-    assert "undecided, redacting by policy" in caplog.text
     assert "hmm" in caplog.text  # the raw reply is still in the log
 
 
 def test_classification_records_the_reason(meta, ollama) -> None:
-    stub = ollama(["Yes, red shirt", "hmm"])
-    classify_snapshots(meta, "x", ollama_url=stub.url)
+    stub = ollama(["ok", "Yes, red shirt", "hmm"])
+    classify_snapshots(meta, "x", ollama_url=stub.url, on_undecided="redact")
     assert "Yes, red shirt" in meta.tracklets[0].detail
     assert "undecided" in meta.tracklets[1].detail and "hmm" in meta.tracklets[1].detail
 
 
 def test_reclassifying_keeps_human_overrides(meta, ollama) -> None:
     meta.tracklets[0].override = False
-    stub = ollama(["yes", "yes"])
+    stub = ollama(["ok", "yes", "yes"])
     classify_snapshots(meta, "x", ollama_url=stub.url, resume=False)
     assert meta.tracklets[0].redact is True and meta.tracklets[0].override is False
     assert meta.tracklets[0].effective_redact is False
@@ -191,7 +192,7 @@ def test_on_undecided_keep_leaves_redact_unset(meta, ollama, caplog) -> None:
 def test_on_undecided_error_fails_after_saving_the_rest(meta, ollama, tmp_path) -> None:
     from auto_redact.meta import load_meta, save_meta
 
-    stub = ollama(["yes", "hmm"])
+    stub = ollama(["ok", "yes", "hmm"])
     path = save_meta(tmp_path / "m.json", meta)
 
     with pytest.raises(ClassifyError, match=r"1 tracklet\(s\) could not be classified: \[2\]"):
@@ -203,8 +204,8 @@ def test_on_undecided_error_fails_after_saving_the_rest(meta, ollama, tmp_path) 
 
 
 def test_undecided_policy_keeps_clear_answers_untouched(meta, ollama) -> None:
-    stub = ollama(["no", "hmm"])
-    classify_snapshots(meta, "x", ollama_url=stub.url)
+    stub = ollama(["ok", "no", "hmm"])
+    classify_snapshots(meta, "x", ollama_url=stub.url, on_undecided="redact")
     assert [t.redact for t in meta.tracklets] == [False, True]
 
 
@@ -249,7 +250,7 @@ def test_classify_unreachable_server(meta) -> None:
 
 
 def test_cli_classify_updates_meta(meta, ollama, tmp_path: Path, capsys) -> None:
-    stub = ollama(["yes", "no"])
+    stub = ollama(["ok", "yes", "no"])
     meta_path = tmp_path / "meta.json"
     save_meta(meta_path, meta)
 
@@ -260,7 +261,7 @@ def test_cli_classify_updates_meta(meta, ollama, tmp_path: Path, capsys) -> None
 
     assert result == 0
     assert [t.redact for t in load_meta(meta_path).tracklets] == [True, False]
-    assert stub.requests[0]["body"]["model"] == "m"
+    assert stub.requests[1]["body"]["model"] == "m"  # requests[0] is the warmup
     assert "1 to redact" in capsys.readouterr().out
 
 
@@ -415,16 +416,17 @@ def test_decision_metrics_record_scores_routing_and_verdicts(tmp_path, monkeypat
 
 def test_prompt_expression_asks_one_question_per_leaf_through_the_stage(meta, ollama) -> None:
     # Replies cycle: track 1 gets yes then no then yes, track 2 gets no.
-    stub = ollama(["Yes", "No", "Yes", "No"])
+    stub = ollama(["ok", "Yes", "No", "Yes", "No"])
     prompt = '"a woman" and ("bare thighs" or "lingerie")'
 
     classify_snapshots(meta, prompt, ollama_url=stub.url, workers=1)
 
     asked = [r["body"]["prompt"] for r in stub.requests]
-    assert ["a woman" in q for q in asked[:3]] == [True, False, False]
-    assert "bare thighs" in asked[1] and "lingerie" in asked[2]
-    assert "a woman" in asked[3]  # track 2 stops at the first leaf ("No")
-    assert len(asked) == 4
+    # requests[0] is the warmup ("hello world"); the rest are the two tracks.
+    assert ["a woman" in q for q in asked[1:4]] == [True, False, False]
+    assert "bare thighs" in asked[2] and "lingerie" in asked[3]
+    assert "a woman" in asked[4]  # track 2 stops at the first leaf ("No")
+    assert len(asked) == 5
     assert [t.redact for t in meta.tracklets] == [True, False]
     assert "'bare thighs': no" in meta.tracklets[0].detail
     assert meta.tracklets[0].detail.endswith("-> yes")

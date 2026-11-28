@@ -45,10 +45,12 @@ from . import cache
 from .classify import (
     ClassifyError,
     Decision,
+    VlmClassifier,
     make_classifier,
     make_prefilter,
     record_decision_metrics,
     resolve_undecided,
+    warmup_ollama,
 )
 from .config import Config
 from .encode import (
@@ -645,6 +647,10 @@ def run_pipeline_streaming(
     )
     clf = make_classifier(classify_cfg)
     pre_clf = make_prefilter(classify_cfg)
+    if isinstance(clf, VlmClassifier):
+        progress("      warming up ollama model")
+        warmup_ollama(classify_cfg.resolved_model, classify_cfg.ollama_url,
+                      classify_cfg.timeout, classify_cfg.keep_alive)
     prefilter = classify_cfg.prefilter if pre_clf is not None else "none"
 
     # Rendering mode.

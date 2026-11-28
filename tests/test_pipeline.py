@@ -33,7 +33,7 @@ def setup(tmp_path, monkeypatch):
         )
 
     monkeypatch.setattr(pipeline, "build_tracklets", fake_track)
-    stub = StubOllama(["yes", "no"])
+    stub = StubOllama(["ok", "yes", "no"])
     yield video, tmp_path, calls, stub
     stub.close()
 
@@ -68,7 +68,7 @@ def test_new_prompt_reclassifies_only(setup):
     requests = len(stub.requests)
     run(video, tmp_path, stub, prompt="blue hat")
     assert calls["track"] == 1
-    assert len(stub.requests) == requests + 2
+    assert len(stub.requests) == requests + 3  # warmup + 2 tracks
 
 
 def test_force_redoes_everything(setup):
@@ -107,7 +107,7 @@ def test_siglip_run_and_cache_key(setup, monkeypatch, capsys):
     run(video, tmp_path, stub, *args, "--threshold", "0.9")  # new threshold
     assert len(seen) == 2
     run(video, tmp_path, stub)  # back to the VLM: must not reuse siglip flags
-    assert len(stub.requests) == 2
+    assert len(stub.requests) == 3  # warmup + 2 tracks
 
 
 def test_run_drives_progress_bars(setup):
@@ -135,7 +135,7 @@ def test_changed_snapshot_settings_resnapshot_and_reclassify(setup):
     requests = len(stub.requests)
     run(video, tmp_path, stub, "--padding", "0.4")
     assert calls["track"] == 1  # tracking settings did not change
-    assert len(stub.requests) == requests + 2  # new thumbnails, new decisions
+    assert len(stub.requests) == requests + 3  # warmup + 2 tracks  # new thumbnails, new decisions
 
 
 def test_changed_track_settings_retrack(setup):

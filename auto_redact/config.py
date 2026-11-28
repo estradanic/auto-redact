@@ -286,11 +286,12 @@ class ClassifyConfig:
         cache=False,
     )
     on_undecided: str = _opt(
-        "redact",
+        "error",
         "What to do with a person the classifier could not decide on (a VLM "
-        "reply with neither yes nor no, a classifier error): redact them "
-        "(default, so a flaky classifier cannot leak), keep them visible, "
-        "or fail the run (error)",
+        "reply with neither yes nor no, a classifier error, or Ollama being "
+        "unreachable or timing out): fail the run (default, so a flaky "
+        "classifier cannot silently leak or silently drop people), redact "
+        "them, or keep them visible",
         choices=UNDECIDED_POLICIES,
     )
     keep_alive: str = _opt(
