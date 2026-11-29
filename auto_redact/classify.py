@@ -245,6 +245,34 @@ def warmup_ollama(
     :class:`ClassifyError` on any failure.
     """
     base = ollama_url.rstrip("/")
+
+    # Drop a stale instance first, but only if one is actually loaded. Ollama
+    # keeps a loaded model resident for ``keep_alive`` (auto-redact asks for
+    # hours), and if it was ever loaded on the CPU - e.g. while the eGPU was
+    # unplugged - it stays on the CPU until it unloads, ignoring a now-available
+    # GPU. Unloading forces a fresh load. Checking /api/ps first avoids an
+    # extra request when nothing is loaded (and keeps test stubs aligned).
+    try:
+        with urllib.request.urlopen(base + "/api/ps", timeout=timeout) as response:
+            ps = json.loads(response.read().decode("utf-8"))
+        loaded = any(
+            (entry.get("name") == model or entry.get("model") == model)
+            for entry in ps.get("models", [])
+        )
+    except Exception:
+        loaded = False
+    if loaded:
+        try:
+            unload = urllib.request.Request(
+                base + "/api/generate",
+                data=json.dumps({"model": model, "prompt": "", "stream": False, "keep_alive": 0}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+            )
+            with urllib.request.urlopen(unload, timeout=timeout):
+                pass
+        except Exception:
+            pass  # unreachable (handled below)
+
     payload = json.dumps(
         {"model": model, "prompt": "hello world", "stream": False, "keep_alive": keep_alive}
     ).encode("utf-8")
@@ -287,6 +315,37 @@ def warmup_ollama(
                 continue
             raise ClassifyError(f"ollama warmup failed: {detail}")
         break
+
+    # Verify it actually landed on a GPU when one is available, so a silent
+    # CPU fallback (stale instance, missing driver, ...) is reported loudly.
+    import time as _time
+
+    processor = ""
+    for _ in range(20):
+        try:
+            with urllib.request.urlopen(base + "/api/ps", timeout=timeout) as response:
+                ps = json.loads(response.read().decode("utf-8"))
+            for entry in ps.get("models", []):
+                if entry.get("name") == model or entry.get("model") == model:
+                    processor = str(
+                        entry.get("processor")
+                        or (entry.get("details") or {}).get("processor", "")
+                        or ""
+                    )
+            if processor and "Stopping" not in processor:
+                break
+        except Exception:
+            break
+        _time.sleep(0.5)
+    if processor:
+        logger.info("ollama warmup: %r loaded on %s", model, processor)
+        if "CPU" in processor.upper() and "GPU" not in processor.upper():
+            logger.warning(
+                "ollama loaded %r on the CPU. If a GPU is available, "
+                "restart ollama (sudo systemctl restart ollama) and retry; "
+                "a stale CPU instance may have been reused.",
+                model,
+            )
 
 
 def _pull_ollama_model(model: str) -> None:

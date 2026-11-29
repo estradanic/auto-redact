@@ -277,6 +277,11 @@ and a short "hello world" request is sent first to load the model and verify Oll
 A model that can't be loaded, or a reply that isn't `yes`/`no`, fails the run instead of being
 silently redacted (see `--on-undecided`).
 
+Before classifying, `auto-redact` unloads any resident instance of the model and reloads it, so a
+model that was loaded on the CPU while the GPU was unavailable is moved back onto the GPU, and it
+logs a warning (and leaves the run on the CPU) if no GPU is available. If `ollama ps` ever shows
+`100% CPU`, restart Ollama (`sudo systemctl restart ollama`) and retry.
+
 ## Defaults
 
 | Component | Default | Override |
